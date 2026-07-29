@@ -19,10 +19,28 @@ export function verifyToken(
 
 /**
  * event_id による冪等性チェックのインターフェース。
- * Cloudflare では KV / Durable Objects で実装する想定。
- * ここではインターフェースだけ定義し、実装は差し替え可能にする。
+ * 実装は差し替え可能にする（KV / Durable Objects / テスト用フェイク）。
  */
 export interface IdempotencyStore {
   /** 既に処理済みなら true。未処理なら記録して false を返す */
   seen(eventId: string): Promise<boolean>;
+}
+
+/**
+ * Cloudflare KV による冪等性ストア。
+ * 二重配信対策の保険（無限ループ防止の本体はステータス値の不一致）。
+ * get→put は原子的でないが、保険用途では許容する。TTL 経過後は自然に失効。
+ */
+export class KvIdempotencyStore implements IdempotencyStore {
+  constructor(
+    private readonly kv: KVNamespace,
+    private readonly ttlSeconds = 86400
+  ) {}
+
+  async seen(eventId: string): Promise<boolean> {
+    const key = `evt:${eventId}`;
+    if (await this.kv.get(key)) return true;
+    await this.kv.put(key, "1", { expirationTtl: this.ttlSeconds });
+    return false;
+  }
 }
