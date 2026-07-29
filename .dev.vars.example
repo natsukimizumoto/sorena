@@ -1,0 +1,4 @@
+# ローカル開発用のシークレット雛形。コピーして .dev.vars を作る（.dev.vars はコミット禁止）
+NOTION_TOKEN=secret_xxx
+WEBHOOK_TOKEN=test-token-001
+ANTHROPIC_API_KEY=sk-ant-xxx

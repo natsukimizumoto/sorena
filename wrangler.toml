@@ -1,0 +1,8 @@
+name = "sorena"
+main = "src/index.ts"
+compatibility_date = "2026-07-01"
+
+# Secrets（wrangler secret put で設定。ソースには書かない）
+#   NOTION_TOKEN
+#   WEBHOOK_TOKEN
+#   ANTHROPIC_API_KEY
