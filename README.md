@@ -48,31 +48,49 @@ npm run dev                      # wrangler dev でローカル起動
 - [x] 整合性監査ハンドラ `src/handlers/consistency-check.ts`
 - [x] 要件レビューハンドラ `src/handlers/requirement-review.ts`
 - [x] 冪等性ストア（Workers KV・`src/lib/verify.ts`）
-- [x] 安全不変条件の回帰テスト（`npm test` で 12 ファイル / 72 テスト）
-- [ ] KV namespace の作成と `wrangler.toml` への binding 記入（未設定だと重複排除がスキップされる）
-- [ ] 実機確認: webhook.site で受信確認 → ステージング DB で書き戻し確認
+- [x] 安全不変条件の回帰テスト（`npm test` で 13 ファイル / 76 テスト）
+- [x] 冪等性 KV の作成と `wrangler.toml` への binding 記入
+- [x] **実機確認（ローカル + トンネル）** — Phase1 完成条件 4/4 達成。[`docs/verification-2026-07-30.md`](docs/verification-2026-07-30.md)
+- [ ] デプロイ環境での確認（`wrangler deploy` ＋ 安定 URL への自動化差し替え）
 
 ### デプロイ前に必要な設定
 
-冪等性用の KV を作り、`wrangler.toml` に binding を書く。未設定のままだと `src/index.ts` が
-`event_id` の重複排除を丸ごとスキップする（無限ループ防止の本体はステータス値の不一致なので
-致命ではないが、二重配信の保険が無くなる）。
+シークレットを Workers に登録する。ローカルは `.dev.vars`（コミット禁止）。
+
+```bash
+npx wrangler secret put NOTION_TOKEN
+npx wrangler secret put WEBHOOK_TOKEN
+npx wrangler secret put ANTHROPIC_API_KEY
+```
+
+`WEBHOOK_TOKEN` は自分で決める秘密文字列（`openssl rand -hex 32`）で、**Notion 自動化の URL の
+`?token=` と完全一致させる**。自動化 Webhook には認証機構がないため、これが唯一の防御になる。
+検証で外部に出した値は使い回さない。
+
+冪等性用の KV は作成済み（`wrangler.toml` に記入済み）。新しい環境で作り直す場合は:
 
 ```bash
 npx wrangler kv namespace create IDEMPOTENCY
 npx wrangler kv namespace create IDEMPOTENCY --preview
 ```
 
-```toml
-# wrangler.toml
-[[kv_namespaces]]
-binding = "IDEMPOTENCY"
-id = "<上のコマンドが出力した id>"
-preview_id = "<--preview で出力された id>"
+binding が無いと `src/index.ts` は `event_id` の重複排除を丸ごとスキップする（無限ループ防止の
+本体はステータス値の不一致なので致命ではないが、二重配信の保険が無くなる）。
+
+### ローカルで Notion から受信する（実機確認の手順）
+
+```bash
+npm run dev                                      # localhost:8787
+cloudflared tunnel --url http://localhost:8787   # 一時的な公開 URL を得る
 ```
 
-シークレット（`NOTION_TOKEN` / `WEBHOOK_TOKEN` / `ANTHROPIC_API_KEY`）は
-`npx wrangler secret put <名前>` で設定する。ローカルは `.dev.vars`。
+出力された `https://<random>.trycloudflare.com` を Notion 自動化の Webhook URL に設定する。
+パスは DB ごとに違う。
+
+- 決定事項DB → `/v1/webhooks/notion/consistency-check?token=<WEBHOOK_TOKEN>`
+- 要件DB → `/v1/webhooks/notion/requirement-review?token=<WEBHOOK_TOKEN>`
+
+トンネル URL は cloudflared を再起動するたび変わるため、貼り直しが必要。
 
 ## 仕様
 
@@ -80,6 +98,7 @@ preview_id = "<--preview で出力された id>"
 |---|---|
 | [`docs/requirements-v2.md`](docs/requirements-v2.md) | 要件定義 v2（要件整合性監査 / 要件レビュー / 非機能 / Phase1 スコープ / v2.1 改訂） |
 | [`docs/api-notion.md`](docs/api-notion.md) | Notion 連携の API 仕様・ペイロードの罠・DB スキーマ（実測） |
+| [`docs/verification-2026-07-30.md`](docs/verification-2026-07-30.md) | 実機検証ログ。Phase1 完成条件の達成状況、実際の監査出力、未検証項目 |
 
 **正は Notion の親ページ「sorena｜議事録・要件管理」配下のページ。** `docs/` はその写しなので、
 Notion 側を更新したら `docs/` も更新する。仕様とコードが食い違ったら、まず人に確認する。
