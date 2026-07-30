@@ -6,3 +6,11 @@ compatibility_date = "2026-07-01"
 #   NOTION_TOKEN
 #   WEBHOOK_TOKEN
 #   ANTHROPIC_API_KEY
+
+# 冪等性（event_id の二重配信防止・要件定義v2 D-2）用の KV。
+# この binding が無いと src/index.ts は重複排除を丸ごとスキップする。
+# namespace は作成済み（sorena-IDEMPOTENCY / sorena-IDEMPOTENCY_preview、2026-07-30）。
+[[kv_namespaces]]
+binding = "IDEMPOTENCY"
+id = "4974ce20a4174064bf16ef2aa0d07368"
+preview_id = "b19884bb83114dde978fac2b59b4fbfa"

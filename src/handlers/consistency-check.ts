@@ -66,6 +66,7 @@ export function deriveConsistencyResult(conflicts: Conflict[]): "問題なし" |
 export async function handleConsistencyCheck(webhook: AutomationWebhook, env: Env): Promise<void> {
   const page = webhook.data;
   try {
+    // 先頭 1 件しか使わないため、relation の 25 件打ち切り（has_more）の影響を受けない
     const projectIds = relationIds(page, "プロジェクト");
     const projectId = projectIds[0];
     if (!projectId) {
@@ -102,7 +103,11 @@ export async function handleConsistencyCheck(webhook: AutomationWebhook, env: En
     if (err instanceof AuditFailure) {
       console.error("[consistency] 監査失敗のため結果を書き込まない", { pageId: page.id });
     } else {
-      console.error("[consistency] 予期しないエラー", { pageId: page.id });
+      // reason は lib 側で整形済みのメッセージ（トークンは含めない）。原因追跡のために残す
+      console.error("[consistency] 予期しないエラー", {
+        pageId: page.id,
+        reason: err instanceof Error ? err.message : "unknown",
+      });
     }
   }
 }

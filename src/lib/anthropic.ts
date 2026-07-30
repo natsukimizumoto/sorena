@@ -11,10 +11,24 @@
  */
 import Anthropic from "@anthropic-ai/sdk";
 
-/** 監査に使うモデル（最新の Claude Opus） */
-const MODEL = "claude-opus-4-8";
-/** 出力上限。指摘一覧が長くなり得るので広めに取る（非ストリーミングのタイムアウト内） */
-const DEFAULT_MAX_TOKENS = 16000;
+/** 監査に使うモデル（最新かつ最も高性能な Claude Opus） */
+const MODEL = "claude-opus-5";
+/**
+ * 思考の深さ。claude-opus-5 は thinking がデフォルト ON で、既定の effort は high。
+ * 監査は多段推論が要るので思考は残すが、high は指摘一覧に対して過剰なため medium に下げる
+ * （コストと max_tokens の消費を抑える）。
+ */
+const EFFORT = "medium";
+/**
+ * 出力上限。max_tokens は「思考 + 応答」の合計上限であることに注意。
+ * 思考で使い切って JSON が途中で切れると監査失敗になるため、指摘一覧の想定長より広く取る。
+ */
+const DEFAULT_MAX_TOKENS = 24000;
+/**
+ * effort は SDK 0.30 の型に無いため、リクエストへは追加キーとして混ぜる
+ * （未知のキーはボディにそのまま渡る）。SDK を上げたら直接指定に戻せる。
+ */
+const OUTPUT_CONFIG = { output_config: { effort: EFFORT } } as Record<string, unknown>;
 
 /**
  * 監査失敗を表す。LLM 呼び出しまたは JSON パースがリトライ上限まで失敗したとき投げる。
@@ -80,6 +94,7 @@ export async function auditJson<T>(
         max_tokens: opts.maxTokens ?? DEFAULT_MAX_TOKENS,
         system,
         messages: [{ role: "user", content: user }],
+        ...OUTPUT_CONFIG,
       });
       text = collectText(res.content as Array<{ type: string; text?: string }>);
     } catch (err) {

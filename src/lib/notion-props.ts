@@ -74,6 +74,16 @@ export function relationHasMore(page: NotionPage, key: string): boolean {
   return (p as any).has_more === true;
 }
 
+/**
+ * プロパティ ID（未取得なら null）。
+ * relation が has_more:true のとき、GET /pages/{id}/properties/{property_id} での
+ * 補完取得に使う。プロパティ名では引けないため ID が必要。
+ */
+export function propertyId(page: NotionPage, key: string): string | null {
+  const p = get(page, key);
+  return p && typeof p.id === "string" ? p.id : null;
+}
+
 /** unique_id → "DEC-2" 形式（prefix が無ければ番号のみ） */
 export function uniqueId(page: NotionPage, key: string): string | null {
   const p = get(page, key);

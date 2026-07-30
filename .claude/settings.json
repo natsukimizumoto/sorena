@@ -30,7 +30,6 @@
       "Read(./**/secrets/**)",
       "Edit(./.dev.vars)",
       "Edit(./.env)",
-      "Edit(./wrangler.toml)",
       "Bash(npx wrangler deploy*)",
       "Bash(npx wrangler secret*)",
       "Bash(curl *)",

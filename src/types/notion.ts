@@ -31,6 +31,15 @@ export interface NotionPage {
   url: string;
 }
 
+/**
+ * プロパティ共通のフィールド。
+ * `id` は relation の has_more 補完取得（GET /pages/{id}/properties/{property_id}）に使う。
+ */
+export interface PropertyBase {
+  /** プロパティ ID。ペイロードに含まれない場合もあるため任意 */
+  id?: string;
+}
+
 /** よく使うプロパティ型のユニオン（必要に応じて拡張） */
 export type NotionProperty =
   | TitleProperty
@@ -49,40 +58,40 @@ export interface RichTextItem {
   [k: string]: unknown;
 }
 
-export interface TitleProperty {
+export interface TitleProperty extends PropertyBase {
   type: "title";
   title: RichTextItem[];
 }
-export interface RichTextProperty {
+export interface RichTextProperty extends PropertyBase {
   type: "rich_text";
   rich_text: RichTextItem[];
 }
-export interface SelectProperty {
+export interface SelectProperty extends PropertyBase {
   type: "select";
   select: { id?: string; name: string; color?: string } | null;
 }
-export interface MultiSelectProperty {
+export interface MultiSelectProperty extends PropertyBase {
   type: "multi_select";
   multi_select: Array<{ id?: string; name: string; color?: string }>;
 }
-export interface DateProperty {
+export interface DateProperty extends PropertyBase {
   type: "date";
   date: { start: string; end: string | null; time_zone?: string | null } | null;
 }
-export interface NumberProperty {
+export interface NumberProperty extends PropertyBase {
   type: "number";
   number: number | null;
 }
-export interface RelationProperty {
+export interface RelationProperty extends PropertyBase {
   type: "relation";
   relation: Array<{ id: string }>;
   has_more: boolean;
 }
-export interface UniqueIdProperty {
+export interface UniqueIdProperty extends PropertyBase {
   type: "unique_id";
   unique_id: { prefix: string | null; number: number };
 }
-export interface FormulaProperty {
+export interface FormulaProperty extends PropertyBase {
   type: "formula";
   formula: { type: string; [k: string]: unknown };
 }

@@ -16,7 +16,7 @@ import type { Env } from "../index.js";
 import type { AutomationWebhook, NotionPage } from "../types/notion.js";
 import type { Finding, ReviewResult } from "../types/audit.js";
 import { text, select, uniqueId, relationIds } from "../lib/notion-props.js";
-import { fetchPages, writeReviewResult } from "../lib/notion.js";
+import { fetchPages, resolveRelationIds, writeReviewResult } from "../lib/notion.js";
 import { auditJson, AuditFailure } from "../lib/anthropic.js";
 import { REVIEW_SYSTEM, buildReviewUser } from "../prompts/review.js";
 import { toDecisionSummary } from "./consistency-check.js";
@@ -95,9 +95,12 @@ export async function handleRequirementReview(webhook: AutomationWebhook, env: E
     }
 
     // リレーション先を取得（未決事項・関連決定事項・プロジェクト前提）
+    // 関連決定事項は 25 件を超えると has_more:true で打ち切られる。矛盾候補の見落としに
+    // 直結するので取りこぼさず解決する。未決事項・プロジェクトは先頭 1 件しか使わないため
+    // 打ち切りの影響を受けない（ペイロードの値をそのまま使う）。
     const oqIds = relationIds(page, "もとになった未決事項");
-    const decisionIds = relationIds(page, "関連決定事項");
     const projectIds = relationIds(page, "プロジェクト");
+    const decisionIds = await resolveRelationIds(env.NOTION_TOKEN, page, "関連決定事項");
 
     const [oqPages, decisionPages, projectPages] = await Promise.all([
       oqIds.length ? fetchPages(env.NOTION_TOKEN, oqIds.slice(0, 1)) : Promise.resolve([]),
@@ -144,7 +147,11 @@ export async function handleRequirementReview(webhook: AutomationWebhook, env: E
     if (err instanceof AuditFailure) {
       console.error("[review] 監査失敗のため結果を書き込まない", { pageId: page.id });
     } else {
-      console.error("[review] 予期しないエラー", { pageId: page.id });
+      // reason は lib 側で整形済みのメッセージ（トークンは含めない）。原因追跡のために残す
+      console.error("[review] 予期しないエラー", {
+        pageId: page.id,
+        reason: err instanceof Error ? err.message : "unknown",
+      });
     }
   }
 }

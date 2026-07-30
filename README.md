@@ -42,16 +42,44 @@ npm run dev                      # wrangler dev でローカル起動
 - [x] ハーネス一式（CLAUDE.md / settings / skills / agents / hooks）
 - [x] Notion ペイロードの型とパーサ（`src/lib/notion-props.ts`）＋テスト
 - [x] Webhook 受信・トークン検証・ルーティングの骨格
-- [ ] Notion クライアント（読み書き）`src/lib/notion.ts`
-- [ ] Anthropic クライアント（リトライ・JSON パース）`src/lib/anthropic.ts`
-- [ ] 監査プロンプト `src/prompts/`
-- [ ] 整合性監査ハンドラ `src/handlers/consistency-check.ts`
-- [ ] 要件レビューハンドラ `src/handlers/requirement-review.ts`
-- [ ] 冪等性ストア（KV / Durable Objects）
+- [x] Notion クライアント（読み書き・relation の has_more 補完）`src/lib/notion.ts`
+- [x] Anthropic クライアント（リトライ・JSON パース）`src/lib/anthropic.ts`
+- [x] 監査プロンプト `src/prompts/`
+- [x] 整合性監査ハンドラ `src/handlers/consistency-check.ts`
+- [x] 要件レビューハンドラ `src/handlers/requirement-review.ts`
+- [x] 冪等性ストア（Workers KV・`src/lib/verify.ts`）
+- [x] 安全不変条件の回帰テスト（`npm test` で 12 ファイル / 72 テスト）
+- [ ] KV namespace の作成と `wrangler.toml` への binding 記入（未設定だと重複排除がスキップされる）
+- [ ] 実機確認: webhook.site で受信確認 → ステージング DB で書き戻し確認
 
-未実装部分は Claude Code に skill を参照させながら埋めていく。
+### デプロイ前に必要な設定
+
+冪等性用の KV を作り、`wrangler.toml` に binding を書く。未設定のままだと `src/index.ts` が
+`event_id` の重複排除を丸ごとスキップする（無限ループ防止の本体はステータス値の不一致なので
+致命ではないが、二重配信の保険が無くなる）。
+
+```bash
+npx wrangler kv namespace create IDEMPOTENCY
+npx wrangler kv namespace create IDEMPOTENCY --preview
+```
+
+```toml
+# wrangler.toml
+[[kv_namespaces]]
+binding = "IDEMPOTENCY"
+id = "<上のコマンドが出力した id>"
+preview_id = "<--preview で出力された id>"
+```
+
+シークレット（`NOTION_TOKEN` / `WEBHOOK_TOKEN` / `ANTHROPIC_API_KEY`）は
+`npx wrangler secret put <名前>` で設定する。ローカルは `.dev.vars`。
 
 ## 仕様
 
-`docs/` に要件定義（要件整合性監査 / 要件レビュー）と API 仕様を置く想定。
-本リポジトリ作成時点の仕様は Notion の親ページ「sorena｜議事録・要件管理」にもある。
+| ファイル | 内容 |
+|---|---|
+| [`docs/requirements-v2.md`](docs/requirements-v2.md) | 要件定義 v2（要件整合性監査 / 要件レビュー / 非機能 / Phase1 スコープ / v2.1 改訂） |
+| [`docs/api-notion.md`](docs/api-notion.md) | Notion 連携の API 仕様・ペイロードの罠・DB スキーマ（実測） |
+
+**正は Notion の親ページ「sorena｜議事録・要件管理」配下のページ。** `docs/` はその写しなので、
+Notion 側を更新したら `docs/` も更新する。仕様とコードが食い違ったら、まず人に確認する。

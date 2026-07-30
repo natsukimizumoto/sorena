@@ -11,11 +11,12 @@ vi.mock("../src/lib/notion.js", () => ({
   writeReviewResult: vi.fn(async () => {}),
   writeConsistencyResult: vi.fn(async () => {}),
   fetchProjectDecisions: vi.fn(async () => []),
+  resolveRelationIds: vi.fn(async () => []),
 }));
 
 import { handleRequirementReview } from "../src/handlers/requirement-review.js";
 import { auditJson, AuditFailure } from "../src/lib/anthropic.js";
-import { writeReviewResult } from "../src/lib/notion.js";
+import { writeReviewResult, resolveRelationIds } from "../src/lib/notion.js";
 import type { AutomationWebhook } from "../src/types/notion.js";
 
 const env = { NOTION_TOKEN: "n", WEBHOOK_TOKEN: "t", ANTHROPIC_API_KEY: "a" } as any;
@@ -67,6 +68,13 @@ describe("要件レビューハンドラの安全パス", () => {
 
   it("ステータスがレビュー依頼でなければ監査も書き込みもしない", async () => {
     await handleRequirementReview(webhook("下書き"), env);
+    expect(auditJson).not.toHaveBeenCalled();
+    expect(writeReviewResult).not.toHaveBeenCalled();
+  });
+
+  it("関連決定事項を解決できないときは監査も書き込みもしない（不完全な比較対象で判定しない）", async () => {
+    (resolveRelationIds as any).mockRejectedValue(new Error("relation 補完取得に失敗"));
+    await handleRequirementReview(webhook("レビュー依頼"), env);
     expect(auditJson).not.toHaveBeenCalled();
     expect(writeReviewResult).not.toHaveBeenCalled();
   });

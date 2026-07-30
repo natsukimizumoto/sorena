@@ -11,6 +11,7 @@
  *   - トークンをログ・エラーに出さない（CLAUDE.md 2-4）
  */
 import type { NotionPage } from "../types/notion.js";
+import { relationIds, relationHasMore, propertyId } from "./notion-props.js";
 
 const NOTION_API = "https://api.notion.com/v1";
 const NOTION_VERSION = "2022-06-28";
@@ -172,6 +173,67 @@ export async function fetchProjectDecisions(
   } while (cursor);
 
   return all;
+}
+
+/** relation の取りこぼしを補完できないときに投げる（不完全な入力で監査結果を出さないため） */
+export class IncompleteRelationError extends Error {
+  constructor(key: string) {
+    super(`relation「${key}」が has_more だが property id が無く補完取得できない`);
+    this.name = "IncompleteRelationError";
+  }
+}
+
+interface PropertyItemList {
+  results: Array<{ type: string; relation?: { id: string } }>;
+  has_more: boolean;
+  next_cursor: string | null;
+}
+
+/**
+ * relation プロパティのリンク先 ID を全件取得する（GET /pages/{id}/properties/{property_id}）。
+ * Webhook のペイロードは relation を 25 件で打ち切って has_more:true を立てるため、
+ * その場合だけこれで補完する（CLAUDE.md 3）。ページングを最後まで辿る。
+ */
+export async function fetchRelationIds(
+  token: string,
+  pageId: string,
+  propId: string
+): Promise<string[]> {
+  const ids: string[] = [];
+  let cursor: string | null = null;
+  do {
+    const q = new URLSearchParams({ page_size: "100" });
+    if (cursor) q.set("start_cursor", cursor);
+    // property id はペイロード上で既にパーセントエンコード済み（2026-07-30 実測: 同じ id の中で
+    // `~` が生のまま `}` が %7D になっている）。ここで再エンコードすると二重エンコードで 404 になる。
+    const url = `${NOTION_API}/pages/${pageId}/properties/${propId}?${q}`;
+    const res = await withRetry(() => fetch(url, { headers: headers(token) }));
+    if (!res.ok) throw await toError(res);
+    const data = (await res.json()) as PropertyItemList;
+    for (const item of data.results ?? []) {
+      if (item.type === "relation" && item.relation?.id) ids.push(item.relation.id);
+    }
+    cursor = data.has_more ? data.next_cursor : null;
+  } while (cursor);
+
+  return ids;
+}
+
+/**
+ * relation の ID を取りこぼしなく解決する。
+ * has_more:false ならペイロードの値をそのまま使い、API は叩かない（大半はこちら）。
+ * has_more:true のときだけ補完取得する。補完できない場合は例外を投げ、
+ * 不完全な比較対象で監査結果を書かない（見落としを「問題なし」にしない）。
+ */
+export async function resolveRelationIds(
+  token: string,
+  page: NotionPage,
+  key: string
+): Promise<string[]> {
+  if (!relationHasMore(page, key)) return relationIds(page, key);
+  const propId = propertyId(page, key);
+  if (!propId) throw new IncompleteRelationError(key);
+  return fetchRelationIds(token, page.id, propId);
 }
 
 /**
