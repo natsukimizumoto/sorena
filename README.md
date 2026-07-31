@@ -48,10 +48,27 @@ npm run dev                      # wrangler dev でローカル起動
 - [x] 整合性監査ハンドラ `src/handlers/consistency-check.ts`
 - [x] 要件レビューハンドラ `src/handlers/requirement-review.ts`
 - [x] 冪等性ストア（Workers KV・`src/lib/verify.ts`）
-- [x] 安全不変条件の回帰テスト（`npm test` で 13 ファイル / 76 テスト）
+- [x] 安全不変条件の回帰テスト（`npm test` で 14 ファイル / 92 テスト）
 - [x] 冪等性 KV の作成と `wrangler.toml` への binding 記入
 - [x] **実機確認（ローカル + トンネル）** — Phase1 完成条件 4/4 達成。[`docs/verification-2026-07-30.md`](docs/verification-2026-07-30.md)
-- [ ] デプロイ環境での確認（`wrangler deploy` ＋ 安定 URL への自動化差し替え）
+- [x] デプロイと本番での整合性監査の動作確認
+- [x] ジョブキュー化（Cron Trigger）— `waitUntil` の実行時間上限を回避。[`docs/verification-2026-07-31.md`](docs/verification-2026-07-31.md)
+- [ ] 本番での要件レビュー完走の確認（`scheduled` の実行時間上限が未確認）
+
+## 実行モデル
+
+```
+Notion 自動化 → POST /v1/webhooks/notion/*
+                  → token 検証 → event_id 冪等チェック → KV にジョブ投入 → 200
+                                                              ↓
+                Cron（毎分）→ scheduled → 取り出し → 監査 → Notion 書き戻し
+```
+
+Webhook 受信時に `ctx.waitUntil()` で監査を走らせる構成は**使えない**。実行時間の上限
+（本番実測 約30秒）で要件レビューが LLM の応答前に打ち切られ、しかも打ち切りはログを残さない。
+結果欄が空のまま残る＝監査が黙って実行されない状態になるため、Cron 経由に変更した。
+
+監査完了までの遅延は「最大1分 + 処理時間」。滞留件数は `GET /health/queue` で確認できる。
 
 ### デプロイ前に必要な設定
 
@@ -98,7 +115,8 @@ cloudflared tunnel --url http://localhost:8787   # 一時的な公開 URL を得
 |---|---|
 | [`docs/requirements-v2.md`](docs/requirements-v2.md) | 要件定義 v2（要件整合性監査 / 要件レビュー / 非機能 / Phase1 スコープ / v2.1 改訂） |
 | [`docs/api-notion.md`](docs/api-notion.md) | Notion 連携の API 仕様・ペイロードの罠・DB スキーマ（実測） |
-| [`docs/verification-2026-07-30.md`](docs/verification-2026-07-30.md) | 実機検証ログ。Phase1 完成条件の達成状況、実際の監査出力、未検証項目 |
+| [`docs/verification-2026-07-30.md`](docs/verification-2026-07-30.md) | 実機検証ログ（ローカル+トンネル）。Phase1 完成条件の達成状況、実際の監査出力 |
+| [`docs/verification-2026-07-31.md`](docs/verification-2026-07-31.md) | 本番検証ログ。waitUntil の実行時間上限の発見、モデル別の所要時間と品質、実コスト |
 
 **正は Notion の親ページ「sorena｜議事録・要件管理」配下のページ。** `docs/` はその写しなので、
 Notion 側を更新したら `docs/` も更新する。仕様とコードが食い違ったら、まず人に確認する。

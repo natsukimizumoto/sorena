@@ -14,8 +14,13 @@ sorena は **要件監査 AI**。人が Notion に書いた要件・決定事項
 - LLM で監査し、結果（レビュー結果・指摘一覧・矛盾メモなど）を Notion に書き戻す
 
 技術スタック: **TypeScript + Hono + Cloudflare Workers**
-- Webhook 受信は 1 秒以内に `200` を返し、実処理は `ctx.waitUntil()` で非同期実行する
-- 状態は Notion にのみ持つ。sorena 側は原則ステートレス
+- Webhook 受信は 1 秒以内に `200` を返し、実処理は非同期で行う
+- **実処理は Cron Trigger（`scheduled`）から実行する。`ctx.waitUntil()` は使わない**
+  - 理由: `waitUntil` には実行時間の上限（2026-07-31 に本番実測で約30秒）があり、要件レビューが
+    LLM の応答前に打ち切られた。打ち切りはログを残さず結果欄も空のまま＝監査が黙って実行されない
+  - Webhook は KV にジョブを積むだけ（`src/lib/queue.ts`）。1分ごとの cron が取り出して処理する
+  - 監査完了までの遅延は「最大1分 + 処理時間」。要件定義 D-1 の目標値より遅くなる点は許容している
+- 状態は Notion にのみ持つ。sorena 側は原則ステートレス（KV はジョブの受け渡しと冪等性のみ）
 
 詳細な仕様は `docs/` 配下の要件定義（要件整合性監査 / 要件レビュー）に従う。仕様とコードが食い違ったら、まず人に確認する。勝手にどちらかへ寄せない。
 
@@ -91,17 +96,28 @@ sorena は **要件監査 AI**。人が Notion に書いた要件・決定事項
 
 ```
 src/
-  index.ts            エントリ。ルーティングのみ
-  handlers/           Webエンドポイントごとの受付（1秒以内に200を返す層）
+  index.ts            エントリ。ルーティングと scheduled の公開のみ
+  handlers/
+    consistency-check.ts  整合性監査（cron から呼ばれる）
+    requirement-review.ts 要件レビュー（cron から呼ばれる）
+    scheduled.ts          Cron Trigger のディスパッチャ。ジョブを取り出して上の2つを呼ぶ
   lib/
     notion.ts         Notion API クライアント（読み書き）
     notion-props.ts   ペイロードのパース／型ごとの安全な取り出し
-    anthropic.ts      LLM 呼び出し（リトライ・JSONパース込み）
+    anthropic.ts      LLM 呼び出し（リトライ・JSONパース・計測込み）
+    queue.ts          KV を使った簡易ジョブキュー（enqueue / claim / requeue）
     verify.ts         Webhook トークン検証・冪等性（event_id）
   prompts/            監査・レビューのプロンプト定数
   types/              Notion ペイロード型・監査結果型
 test/                 パーサとフローのユニットテスト
 .claude/              このハーネス（skills / agents / hooks / settings）
+```
+
+処理の流れ:
+```
+Notion 自動化 → POST /v1/webhooks/notion/*  → token検証 → 冪等チェック → KV にジョブ投入 → 200
+                                                                              ↓
+                              Cron（毎分）→ scheduled.ts → ジョブ取り出し → 各ハンドラ → Notion 書き戻し
 ```
 
 ---

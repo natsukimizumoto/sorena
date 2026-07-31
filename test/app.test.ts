@@ -1,34 +1,23 @@
 import { describe, it, expect } from "vitest";
-import app from "../src/index.js";
+import worker from "../src/index.js";
+import { fakeKv } from "./helpers/fake-kv.js";
 
-/** 最小の KV フェイク */
-function fakeKv() {
-  const map = new Map<string, string>();
-  return {
-    async get(k: string) {
-      return map.get(k) ?? null;
-    },
-    async put(k: string, v: string) {
-      map.set(k, v);
-    },
-  };
-}
+const app = { fetch: worker.fetch };
 
-/** waitUntil を握りつぶす ExecutionContext スタブ（バックグラウンド処理は検証対象外） */
+/** waitUntil を握りつぶす ExecutionContext スタブ */
 const ctx = { waitUntil: (_p: Promise<unknown>) => {}, passThroughOnException: () => {} } as any;
 
 const WH = "tok"; // テスト用の webhook トークン（本物ではない）
 
-function makeEnv() {
+function makeEnv(withKv = true) {
   return {
     NOTION_TOKEN: "n",
     WEBHOOK_TOKEN: WH,
     ANTHROPIC_API_KEY: "a",
-    IDEMPOTENCY: fakeKv(),
+    ...(withKv ? { IDEMPOTENCY: fakeKv() } : {}),
   };
 }
 
-// プロジェクト未紐付け（properties 空）→ 整合性ハンドラは早期 return（ネットワーク呼び出しなし）
 function body(eventId: string) {
   return JSON.stringify({
     source: { type: "automation", automation_id: "a", action_id: "ac", event_id: eventId, attempt: 1 },
@@ -85,5 +74,55 @@ describe("Webhook ルーティング", () => {
     );
     expect(second.status).toBe(200);
     expect(await second.text()).toBe("duplicate");
+  });
+
+  it("受付時にジョブが KV に積まれる（実処理はここでは走らない）", async () => {
+    const env = makeEnv() as any;
+    await app.fetch(
+      new Request(`${URL_BASE}?token=${WH}`, { method: "POST", body: body("q1") }),
+      env,
+      ctx
+    );
+    const listed = await env.IDEMPOTENCY.list({ prefix: "job:" });
+    expect(listed.keys).toHaveLength(1);
+    const job = JSON.parse(await env.IDEMPOTENCY.get(listed.keys[0]!.name));
+    expect(job.kind).toBe("consistency");
+    expect(job.attempts).toBe(0);
+    expect(job.body.data.id).toBe("page-1");
+  });
+
+  it("要件レビューのパスは review として積まれる", async () => {
+    const env = makeEnv() as any;
+    await app.fetch(
+      new Request(`http://x/v1/webhooks/notion/requirement-review?token=${WH}`, {
+        method: "POST",
+        body: body("q2"),
+      }),
+      env,
+      ctx
+    );
+    const listed = await env.IDEMPOTENCY.list({ prefix: "job:" });
+    const job = JSON.parse(await env.IDEMPOTENCY.get(listed.keys[0]!.name));
+    expect(job.kind).toBe("review");
+  });
+
+  it("KV 未設定なら 503（黙って監査を捨てない）", async () => {
+    const res = await app.fetch(
+      new Request(`${URL_BASE}?token=${WH}`, { method: "POST", body: body("nokv") }),
+      makeEnv(false) as any,
+      ctx
+    );
+    expect(res.status).toBe(503);
+  });
+
+  it("/health/queue は滞留件数を返す", async () => {
+    const env = makeEnv() as any;
+    await app.fetch(
+      new Request(`${URL_BASE}?token=${WH}`, { method: "POST", body: body("hq") }),
+      env,
+      ctx
+    );
+    const res = await app.fetch(new Request("http://x/health/queue"), env, ctx);
+    expect(await res.json()).toEqual({ ok: true, pending: 1 });
   });
 });

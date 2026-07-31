@@ -14,3 +14,10 @@ compatibility_date = "2026-07-01"
 binding = "IDEMPOTENCY"
 id = "4974ce20a4174064bf16ef2aa0d07368"
 preview_id = "b19884bb83114dde978fac2b59b4fbfa"
+
+# 監査の実処理を回す Cron Trigger（毎分）。
+# Webhook 受信時の ctx.waitUntil() では実行時間の上限（実測 約30秒）で
+# 要件レビューが打ち切られたため、KV にジョブを積んで scheduled で処理する構成にした。
+# 毎分が Cloudflare Cron の最小間隔。監査完了までの遅延は最大で「1分 + 処理時間」。
+[triggers]
+crons = ["* * * * *"]

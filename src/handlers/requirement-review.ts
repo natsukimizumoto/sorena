@@ -136,16 +136,16 @@ export async function handleRequirementReview(webhook: AutomationWebhook, env: E
       relatedDecisions: decisionPages.map(toDecisionSummary),
     });
 
-    // 要件レビューだけモデルと effort を変えている。理由は Workers の waitUntil 実行時間上限
-    // （実測で約30秒）で、所要時間の 99% は LLM の生成時間が占める（2026-07-31 本番実測）。
-    //   claude-opus-5 / medium … 約60秒。上限超過で打ち切られる
-    //   claude-opus-5 / low    … 27.8秒で通るが余裕2秒。かつ判定が下振れ（実装不能→前提不足）
-    // 生成の速い claude-sonnet-5 なら medium でも収まり、品質と余裕を両立できるかを検証中。
-    // 収まらない場合は Queues へ移し、上限そのものを外す必要がある。
+    // モデル・effort は既定（claude-opus-5 / medium）を使う。
+    //
+    // 2026-07-31 の本番実測で、速度を優先した設定はいずれも品質を損なうことが分かった。
+    //   claude-opus-5 / low    … 27.8秒。判定が下振れ（実装不能→前提不足）、指摘 12→9件
+    //   claude-sonnet-5 / medium … 23.8秒。9分類外の分類名を作り countAssumptions() が
+    //                              拾えず仮定数が過少になった（D-4 の最重要指標を損なう）
+    // 監査の価値は指摘の質そのものなので、実行時間の制約は設定ではなく構成で解決する。
+    // Webhook 受信時ではなく Cron（scheduled）から実行することで waitUntil の上限を外した。
     const audit = await auditJson<ReviewResult>(env.ANTHROPIC_API_KEY, REVIEW_SYSTEM, user, {
       label: "review",
-      model: "claude-sonnet-5",
-      effort: "medium",
     });
     tAudited = Date.now();
 
