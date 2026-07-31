@@ -136,13 +136,16 @@ export async function handleRequirementReview(webhook: AutomationWebhook, env: E
       relatedDecisions: decisionPages.map(toDecisionSummary),
     });
 
-    // effort を既定の medium から low に下げている。指摘 12 件規模の出力だと medium では
-    // Workers の waitUntil 上限内に完了せず、LLM の応答前に打ち切られることを本番で実測した
-    // （2026-07-31）。thinking 量を削って所要時間を短縮する。
-    // 上限内に収まらない場合はモデル変更（claude-sonnet-5）か Queues への移行が必要。
+    // 要件レビューだけモデルと effort を変えている。理由は Workers の waitUntil 実行時間上限
+    // （実測で約30秒）で、所要時間の 99% は LLM の生成時間が占める（2026-07-31 本番実測）。
+    //   claude-opus-5 / medium … 約60秒。上限超過で打ち切られる
+    //   claude-opus-5 / low    … 27.8秒で通るが余裕2秒。かつ判定が下振れ（実装不能→前提不足）
+    // 生成の速い claude-sonnet-5 なら medium でも収まり、品質と余裕を両立できるかを検証中。
+    // 収まらない場合は Queues へ移し、上限そのものを外す必要がある。
     const audit = await auditJson<ReviewResult>(env.ANTHROPIC_API_KEY, REVIEW_SYSTEM, user, {
       label: "review",
-      effort: "low",
+      model: "claude-sonnet-5",
+      effort: "medium",
     });
     tAudited = Date.now();
 
