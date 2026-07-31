@@ -87,6 +87,11 @@ export function buildProjectContext(page: NotionPage | undefined): string {
 
 export async function handleRequirementReview(webhook: AutomationWebhook, env: Env): Promise<void> {
   const page = webhook.data;
+  // 段階ごとの所要時間を測る。Workers の waitUntil には実行時間の上限があり、
+  // 超えるとログを残さず打ち切られるため、どこで時間を使っているかを押さえる
+  const t0 = Date.now();
+  let tFetched = t0;
+  let tAudited = t0;
   try {
     // 安全ガード: 実際のトリガーはレビュー依頼。想定外の状態では監査しない
     if (select(page, "ステータス") !== "レビュー依頼") {
@@ -107,6 +112,8 @@ export async function handleRequirementReview(webhook: AutomationWebhook, env: E
       decisionIds.length ? fetchPages(env.NOTION_TOKEN, decisionIds) : Promise.resolve([]),
       projectIds.length ? fetchPages(env.NOTION_TOKEN, projectIds.slice(0, 1)) : Promise.resolve([]),
     ]);
+
+    tFetched = Date.now();
 
     const oqPage = oqPages[0];
     const user = buildReviewUser({
@@ -129,7 +136,16 @@ export async function handleRequirementReview(webhook: AutomationWebhook, env: E
       relatedDecisions: decisionPages.map(toDecisionSummary),
     });
 
-    const audit = await auditJson<ReviewResult>(env.ANTHROPIC_API_KEY, REVIEW_SYSTEM, user);
+    // effort を既定の medium から low に下げている。指摘 12 件規模の出力だと medium では
+    // Workers の waitUntil 上限内に完了せず、LLM の応答前に打ち切られることを本番で実測した
+    // （2026-07-31）。thinking 量を削って所要時間を短縮する。
+    // 上限内に収まらない場合はモデル変更（claude-sonnet-5）か Queues への移行が必要。
+    const audit = await auditJson<ReviewResult>(env.ANTHROPIC_API_KEY, REVIEW_SYSTEM, user, {
+      label: "review",
+      effort: "low",
+    });
+    tAudited = Date.now();
+
     const findings = Array.isArray(audit.findings) ? audit.findings : [];
     const consistencyFlag = hasConsistencyFlag(decisionPages);
     const reviewResult = deriveReviewResult(audit.review_result, findings, consistencyFlag);
@@ -142,14 +158,28 @@ export async function handleRequirementReview(webhook: AutomationWebhook, env: E
       consistencyResult: consistencyFlag ? "要確認" : "問題なし",
       markReviewed: true, // 成功時のみステータスを進める
     });
+
+    console.log("[review] 完了", {
+      pageId: page.id,
+      totalMs: Date.now() - t0,
+      fetchMs: tFetched - t0,
+      auditMs: tAudited - tFetched,
+      writeMs: Date.now() - tAudited,
+      findings: findings.length,
+      result: reviewResult,
+    });
   } catch (err) {
     // 監査失敗時は結果を書かず、ステータスも レビュー依頼 のまま残す（問題なしにしない）
     if (err instanceof AuditFailure) {
-      console.error("[review] 監査失敗のため結果を書き込まない", { pageId: page.id });
+      console.error("[review] 監査失敗のため結果を書き込まない", {
+        pageId: page.id,
+        totalMs: Date.now() - t0,
+      });
     } else {
       // reason は lib 側で整形済みのメッセージ（トークンは含めない）。原因追跡のために残す
       console.error("[review] 予期しないエラー", {
         pageId: page.id,
+        totalMs: Date.now() - t0,
         reason: err instanceof Error ? err.message : "unknown",
       });
     }

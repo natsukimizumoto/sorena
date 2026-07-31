@@ -65,6 +65,10 @@ export function deriveConsistencyResult(conflicts: Conflict[]): "問題なし" |
 
 export async function handleConsistencyCheck(webhook: AutomationWebhook, env: Env): Promise<void> {
   const page = webhook.data;
+  // 段階ごとの所要時間を測る（waitUntil の実行時間上限に対する余裕を把握するため）
+  const t0 = Date.now();
+  let tFetched = t0;
+  let tAudited = t0;
   try {
     // 先頭 1 件しか使わないため、relation の 25 件打ち切り（has_more）の影響を受けない
     const projectIds = relationIds(page, "プロジェクト");
@@ -78,6 +82,7 @@ export async function handleConsistencyCheck(webhook: AutomationWebhook, env: En
     const decisionsDbId = page.parent.database_id;
     const all = await fetchProjectDecisions(env.NOTION_TOKEN, decisionsDbId, projectId);
     const scoped = scopeDecisions(page.id, all);
+    tFetched = Date.now();
 
     // 比較対象が無ければ矛盾は生じ得ない。LLM を呼ばず問題なしを書く（未監査ではない）
     if (scoped.length === 0) {
@@ -91,21 +96,41 @@ export async function handleConsistencyCheck(webhook: AutomationWebhook, env: En
       existing: scoped.map(toDecisionSummary),
     });
 
-    const audit = await auditJson<ConsistencyResult>(env.ANTHROPIC_API_KEY, CONSISTENCY_SYSTEM, user);
+    const audit = await auditJson<ConsistencyResult>(
+      env.ANTHROPIC_API_KEY,
+      CONSISTENCY_SYSTEM,
+      user,
+      { label: "consistency" }
+    );
+    tAudited = Date.now();
     const conflicts = Array.isArray(audit.conflicts) ? audit.conflicts : [];
 
     await writeConsistencyResult(env.NOTION_TOKEN, page.id, {
       result: deriveConsistencyResult(conflicts),
       memo: buildConsistencyMemo(conflicts),
     });
+
+    console.log("[consistency] 完了", {
+      pageId: page.id,
+      totalMs: Date.now() - t0,
+      fetchMs: tFetched - t0,
+      auditMs: tAudited - tFetched,
+      writeMs: Date.now() - tAudited,
+      compared: scoped.length,
+      conflicts: conflicts.length,
+    });
   } catch (err) {
     // 監査失敗時は結果を書かない（未チェックのまま。問題なしにしない）
     if (err instanceof AuditFailure) {
-      console.error("[consistency] 監査失敗のため結果を書き込まない", { pageId: page.id });
+      console.error("[consistency] 監査失敗のため結果を書き込まない", {
+        pageId: page.id,
+        totalMs: Date.now() - t0,
+      });
     } else {
       // reason は lib 側で整形済みのメッセージ（トークンは含めない）。原因追跡のために残す
       console.error("[consistency] 予期しないエラー", {
         pageId: page.id,
+        totalMs: Date.now() - t0,
         reason: err instanceof Error ? err.message : "unknown",
       });
     }

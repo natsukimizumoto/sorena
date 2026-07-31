@@ -41,6 +41,17 @@ describe("auditJson のリクエストパラメータ", () => {
     expect(params.messages).toEqual([{ role: "user", content: "USER" }]);
   });
 
+  it("effort と model は監査ごとに上書きできる", async () => {
+    createMock.mockResolvedValue(textResponse("{}"));
+
+    // 要件レビューは出力量が多く、medium だと waitUntil 上限内に完了しない（2026-07-31 実測）
+    await auditJson("key", "SYS", "USER", { effort: "low", model: "claude-sonnet-5" });
+
+    const params = createMock.mock.calls[0]![0] as Record<string, any>;
+    expect(params.output_config).toEqual({ effort: "low" });
+    expect(params.model).toBe("claude-sonnet-5");
+  });
+
   it("maxTokens の明示指定は尊重する", async () => {
     createMock.mockResolvedValue(textResponse("{}"));
 

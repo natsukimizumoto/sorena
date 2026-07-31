@@ -14,11 +14,14 @@ import Anthropic from "@anthropic-ai/sdk";
 /** 監査に使うモデル（最新かつ最も高性能な Claude Opus） */
 const MODEL = "claude-opus-5";
 /**
- * 思考の深さ。claude-opus-5 は thinking がデフォルト ON で、既定の effort は high。
- * 監査は多段推論が要るので思考は残すが、high は指摘一覧に対して過剰なため medium に下げる
- * （コストと max_tokens の消費を抑える）。
+ * 思考の深さの既定値。claude-opus-5 は thinking がデフォルト ON で、既定の effort は high。
+ * 監査は多段推論が要るので思考は残すが、high は過剰なため medium に下げる。
+ *
+ * 監査ごとに上書きできる（opts.effort）。Workers の waitUntil には実行時間の上限があり、
+ * 出力量の多い要件レビューは medium では完了前に打ち切られることを本番で実測したため
+ * （2026-07-31）、レビュー側は low を指定している。
  */
-const EFFORT = "medium";
+const DEFAULT_EFFORT = "medium";
 /**
  * 出力上限。max_tokens は「思考 + 応答」の合計上限であることに注意。
  * 思考で使い切って JSON が途中で切れると監査失敗になるため、指摘一覧の想定長より広く取る。
@@ -28,7 +31,9 @@ const DEFAULT_MAX_TOKENS = 24000;
  * effort は SDK 0.30 の型に無いため、リクエストへは追加キーとして混ぜる
  * （未知のキーはボディにそのまま渡る）。SDK を上げたら直接指定に戻せる。
  */
-const OUTPUT_CONFIG = { output_config: { effort: EFFORT } } as Record<string, unknown>;
+function outputConfig(effort: string): Record<string, unknown> {
+  return { output_config: { effort } };
+}
 
 /**
  * 監査失敗を表す。LLM 呼び出しまたは JSON パースがリトライ上限まで失敗したとき投げる。
@@ -68,9 +73,24 @@ export function extractJson(raw: string): string {
   return s;
 }
 
+/** レスポンスの usage を安全に取り出す（SDK 0.30 の型に無いフィールドも拾う） */
+function usageOf(res: unknown): Record<string, number> {
+  const u = (res as { usage?: Record<string, unknown> })?.usage;
+  if (!u) return {};
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(u)) {
+    if (typeof v === "number") out[k] = v;
+  }
+  return out;
+}
+
 /**
  * system + user プロンプトで LLM を呼び、JSON をパースして返す。
  * パース失敗時は最大 (attempts-1) 回リトライ。全て失敗したら AuditFailure を投げる。
+ *
+ * 各試行の所要時間とトークン消費をログに出す。Workers の waitUntil には実行時間の上限が
+ * あり、超えるとログを残さず打ち切られる（2026-07-31 に本番で実測）。どこで時間を使って
+ * いるかを数字で押さえるための計測。D-4 の品質・コスト測定の下地も兼ねる。
  *
  * @param apiKey  Anthropic API キー（env 経由。ここでログに出さない）
  * @param system  役割・判定ルールを定義するシステムプロンプト
@@ -80,31 +100,63 @@ export async function auditJson<T>(
   apiKey: string,
   system: string,
   user: string,
-  opts: { maxTokens?: number; attempts?: number } = {}
+  opts: {
+    maxTokens?: number;
+    attempts?: number;
+    label?: string;
+    /** 思考の深さ。出力量が多く時間のかかる監査は下げる */
+    effort?: string;
+    /** モデル。既定は claude-opus-5 */
+    model?: string;
+  } = {}
 ): Promise<T> {
   const attempts = opts.attempts ?? 3; // 初回 + 2 リトライ
+  const label = opts.label ?? "audit";
+  const effort = opts.effort ?? DEFAULT_EFFORT;
+  const model = opts.model ?? MODEL;
   const client = new Anthropic({ apiKey });
   let lastErr: unknown;
 
   for (let i = 0; i < attempts; i++) {
     let text = "";
+    const startedAt = Date.now();
     try {
       const res = await client.messages.create({
-        model: MODEL,
+        model,
         max_tokens: opts.maxTokens ?? DEFAULT_MAX_TOKENS,
         system,
         messages: [{ role: "user", content: user }],
-        ...OUTPUT_CONFIG,
+        ...outputConfig(effort),
+      });
+      console.log("[anthropic] LLM 応答", {
+        label,
+        attempt: i + 1,
+        ms: Date.now() - startedAt,
+        model,
+        effort,
+        promptChars: system.length + user.length,
+        ...usageOf(res),
       });
       text = collectText(res.content as Array<{ type: string; text?: string }>);
     } catch (err) {
       // ネットワーク／API エラー（SDK が 429/5xx は内部リトライ済み）。次の試行へ
+      console.error("[anthropic] LLM 呼び出し失敗", {
+        label,
+        attempt: i + 1,
+        ms: Date.now() - startedAt,
+        reason: err instanceof Error ? err.message : "unknown",
+      });
       lastErr = err;
       continue;
     }
     try {
       return JSON.parse(extractJson(text)) as T;
     } catch (err) {
+      console.error("[anthropic] JSON パース失敗", {
+        label,
+        attempt: i + 1,
+        responseChars: text.length,
+      });
       lastErr = err; // JSON パース失敗 → リトライ
     }
   }
