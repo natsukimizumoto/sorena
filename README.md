@@ -53,7 +53,7 @@ npm run dev                      # wrangler dev でローカル起動
 - [x] **実機確認（ローカル + トンネル）** — Phase1 完成条件 4/4 達成。[`docs/verification-2026-07-30.md`](docs/verification-2026-07-30.md)
 - [x] デプロイと本番での整合性監査の動作確認
 - [x] ジョブキュー化（Cron Trigger）— `waitUntil` の実行時間上限を回避。[`docs/verification-2026-07-31.md`](docs/verification-2026-07-31.md)
-- [ ] 本番での要件レビュー完走の確認（`scheduled` の実行時間上限が未確認）
+- [x] **本番での要件レビュー完走を確認**（品質最大の設定で 31.3 秒・指摘11件・仮定数5）
 
 ## 実行モデル
 
